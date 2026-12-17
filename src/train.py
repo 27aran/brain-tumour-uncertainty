@@ -1,5 +1,6 @@
 import torch
 from src.model import model
+from src.paths import CHECKPOINT
 from src.data_loader import (
     train_data_loader,
     test_data_loader,
@@ -55,4 +56,5 @@ if __name__ == "__main__":
 
         print(f"Epochs: {epoch+1}/{num_epochs}", f"Train Loss: {avg_train_loss: .4f}", f"Val Loss: {avg_val_loss: .4f}", f"Val Acc: {avg_val_accuracy: .4f}")
 
-    torch.save(model.state_dict(), "../checkpoints/resnet18_brain_tumor.pth")
+    CHECKPOINT.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), CHECKPOINT)

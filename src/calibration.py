@@ -2,11 +2,9 @@ import torch
 from sklearn.calibration import calibration_curve
 import matplotlib.pyplot as plt
 from torchmetrics import CalibrationError
-from src import data_loader
-from src.model import model
-from src.data_loader import cal_data_loader
-from src.data_loader import test_data_loader
 import numpy as np
+from src.model import model
+from src.paths import CHECKPOINT, FIGURES
 
 
 def collect_logits(model, data_loader, device):
@@ -36,7 +34,7 @@ def plot_reliability_diagram(
         labels,
         n_bins= 10,
         title= "Reliability Diagram",
-        save_path= "../results/figures/reliability.png"):
+        save_path=FIGURES / "reliability.png"):
 
     probs = torch.softmax(logits, dim=1)
     confidences, predictions = torch.max(probs, 1)
@@ -93,22 +91,22 @@ def build_prediction_sets(logits, q_hat):
         prediction_sets[i, top1[i]] = True
     return prediction_sets
 
-#What is needed for main method calls
-device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-model = model.to(device)
-model.load_state_dict(torch.load("../checkpoints/resnet18_brain_tumor.pth", map_location=device))
-data_loader_cal = cal_data_loader
-data_loader_test = test_data_loader
-
 if __name__ == "__main__":
+    from src.data_loader import cal_data_loader, test_data_loader
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = model.to(device)
+    model.load_state_dict(torch.load(CHECKPOINT, map_location=device))
+    FIGURES.mkdir(parents=True, exist_ok=True)
+
     #Before Temperature scaling
-    all_logits, all_labels = collect_logits(model, data_loader_cal, device)
+    all_logits, all_labels = collect_logits(model, cal_data_loader, device)
 
     ece = compute_ece(all_logits, all_labels, n_bins=10)
     print(f"ECE vor Kalibrierung: {ece: .4f}")
 
     plot_reliability_diagram(all_logits, all_labels, n_bins=10, title= "Reliability Diagram",
-                             save_path= "../results/figures/reliability.png")
+                             save_path=FIGURES / "reliability.png")
     optimal_temperature = fit_temperature(all_logits, all_labels)
 
     #After Temperature scaling
@@ -118,16 +116,20 @@ if __name__ == "__main__":
     print(f"ECE nach Kalibrierung: {ece_after: .4f}")
 
     plot_reliability_diagram(scaled_logits, all_labels, n_bins=10, title="Reliability Diagram",
-                             save_path="../results/figures/calibrated_reliability.png")
+                             save_path=FIGURES / "calibrated_reliability.png")
 
     #Conformative Prediction
     scores = compute_nonconformity_scores(scaled_logits, all_labels)
     q_hat = compute_quantile(scores, alpha=0.01)
     print(f"Q-Hat: {q_hat}")
     #Temperature Scaling on test data
-    test_logits, test_labels = collect_logits(model, data_loader_test, device)
+    test_logits, test_labels = collect_logits(model, test_data_loader, device)
     scaled_test_logits = test_logits / optimal_temperature
     prediction_sets = build_prediction_sets(scaled_test_logits, q_hat)
+
+    # ECE on the untouched test set (T was fitted on the calibration set)
+    print(f"Test-ECE vor Kalibrierung: {compute_ece(test_logits, test_labels):.4f}")
+    print(f"Test-ECE nach Kalibrierung: {compute_ece(scaled_test_logits, test_labels):.4f}")
 
     #What do the predictions look like?
     set_sizes = prediction_sets.sum(dim=1)  # wie viele Klassen pro Bild im Set

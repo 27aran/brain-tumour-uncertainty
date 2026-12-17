@@ -1,15 +1,18 @@
 import gradio as gr
 import torch
 from torchvision import transforms
-from torchvision.datasets import ImageFolder
 
 from src.model import model
-from src.calibration import fit_temperature, build_prediction_sets
+from src.calibration import build_prediction_sets
+from src.paths import CHECKPOINT
 
 opt_T = 1.05
 q_hat = 0.9734
 device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 classes = ["glioma", "meningioma", "no tumor", "pituitary"]
+
+model.load_state_dict(torch.load(CHECKPOINT, map_location=device))
+model.to(device).eval()
 
 def predict(img):
     trans_image = transforms.Compose([

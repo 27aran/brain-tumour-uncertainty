@@ -60,22 +60,26 @@ Many publicly available analyses of this dataset (including numerous Kaggle note
 
 ## Results
 
+Data after deduplication: 4,118 training images (split into 2,882 train / 617 validation / 619 calibration) and 838 test images.
+
 | Metric | Value |
 |---|---|
 | Test accuracy (after leakage cleanup) | 90.7% |
-| ECE before calibration | 0.0168 |
-| ECE after temperature scaling | 0.0159 |
-| Optimal T | 1.05 |
+| Optimal temperature T (fitted on calibration set) | 1.05 |
+| ECE on calibration set: before → after temperature scaling | 0.0168 → 0.0159 |
+| **ECE on test set: before → after temperature scaling** | **0.0558 → 0.0529** |
 | Coverage at 90% target (conformal prediction) | 90.26% (empirical) |
 | Coverage at 99% target (conformal prediction) | 94.75% (empirical) |
 | Avg. prediction set size (99% target) | 1.28 |
+| Share of sets with 1 class / all 4 classes (99% target) | 79.4% / 1.6% |
 
 **Interpretation:**
 
-- The model was already reasonably well calibrated before explicit calibration (low ECE); temperature scaling only provided a marginal improvement. A possible explanation: transfer learning from an already well-calibrated backbone combined with moderate training duration without strong overfitting.
-- At a 90% target coverage, conformal prediction nearly exactly honors its guarantee (90.26%).
-- At a 99% target coverage, empirical coverage falls noticeably short of the target (94.75%). Reason: estimating such an extreme quantile relies on very few data points in the tail of the distribution when the calibration set only has ~620 images, making the estimate unstable. Reliable coverage close to 99% would require a considerably larger calibration set.
-- At the 99% target, prediction sets show clear, adaptive variation: ~79% of images receive an unambiguous set (size 1), while the most uncertain cases retain all 4 classes in the set — exactly the behavior one would expect from conformal prediction.
+- **Calibration does not transfer to the test set.** On the calibration set the model looks well calibrated (ECE 0.017), and temperature scaling barely changes anything (T = 1.05). On the test set, however, the ECE is more than three times higher (0.056), and temperature scaling fitted on the calibration set only reduces it slightly (0.053). Temperature scaling cannot fix this, because it assumes calibration and test data come from the same distribution.
+- **The coverage shortfall at 99% points to the same cause.** Conformal prediction guarantees coverage for any calibration set size, as long as calibration and test data are exchangeable. With 619 calibration images, the empirical coverage at a 99% target should only vary by roughly ±0.4 percentage points. A result of 94.75% is far outside that range, so small-sample noise does not explain it.
+- **Likely reason: the splits are not exchangeable.** Validation and calibration data are drawn from the original training folder, while the test set is the original test split, which deduplication altered further: every test image that was a near-duplicate of a training image was removed. What remains in the test set is, by construction, less similar to the training data than the calibration set is. This is a direct consequence of fixing the leakage, and it shows that guarantees from calibration and conformal prediction only hold under the distribution they were fitted on.
+- At the 90% target, coverage is close to its goal (90.26%), so the shift mainly affects the high-confidence tail.
+- Prediction sets still adapt as expected: about 79% of test images get a single class, while the most uncertain 1.6% keep all four classes.
 
 ## Reliability Diagrams
 
@@ -92,19 +96,28 @@ The dataset is downloaded automatically via `kagglehub` on first run.
 
 **Run the pipeline:**
 ```bash
-python scripts/dedup_dataset.py     # remove duplicates/near-duplicates
-python src/train.py                 # train model, save checkpoint
-python src/calibration.py           # temperature scaling + conformal prediction
-python src/evaluate.py              # final test evaluation
+python scripts/del_dup_dataset.py   # remove duplicates/near-duplicates (modifies the kagglehub cache in place)
+python -m src.train                 # train model, save checkpoint
+python -m src.evaluate              # test accuracy
+python -m src.calibration           # temperature scaling, ECE, conformal prediction
 ```
+
+All commands are run from the repository root.
+
+**Demo:**
+```bash
+python -m app.demo
+```
+Starts a Gradio app where you can upload an MRI image and get calibrated class probabilities plus a conformal prediction set. Requires a trained checkpoint in `checkpoints/`.
 
 ## Project Structure
 
 ```
 brain-tumor-uncertainty/
 ├── scripts/
-│   └── dedup_dataset.py
+│   └── del_dup_dataset.py
 ├── src/
+│   ├── paths.py
 │   ├── data_loader.py
 │   ├── model.py
 │   ├── train.py
@@ -119,8 +132,12 @@ brain-tumor-uncertainty/
 ## Limitations
 
 - Patient-level leakage cannot be fully ruled out (no patient IDs available in the dataset)
-- Conformal prediction's coverage guarantee is limited at very high target levels (e.g. 99%) due to the limited size of the calibration set
+- Calibration and test data are not exchangeable (see Results), so the ECE and coverage achieved on the calibration set do not carry over to the test set
 - Temperature scaling is a global, class-agnostic correction — it does not address class-specific calibration errors
+
+## Disclaimer
+
+This is a research and learning project. It is **not a medical device** and must not be used for clinical diagnosis.
 
 ## Tech Stack
 
